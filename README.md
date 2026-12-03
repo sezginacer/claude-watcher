@@ -17,8 +17,10 @@
 Claude Watcher lives in the menu bar and shows how much of your **5-hour session** and **weekly** Claude limits you've used, the same numbers Claude Code's `/usage` command shows.
 
 - **Menu bar:** two concentric rings (outer = session, inner = weekly) plus `42% · 18%`. A dot appears in the middle when a limit passes 90% or something is wrong.
-- **Panel:** click the icon for colored rings, a progress bar per limit, and the time each one resets ("Resets in 2h 14m · Fri 14:00").
-- **Settings** (gear button in the panel): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3, remembered), launch at login, a short legend and the app version.
+- **Panel:** click the icon for a rounded panel with rings, a progress bar per limit and the time each one resets ("Resets in 2h 14m · Fri 14:00"). Pastel colors: sage green under 70%, peach under 90%, soft red from 90%.
+- **Icon-only controls:** refresh, settings and quit at the bottom of the panel; hover for a tooltip.
+- **Settings** (gear icon): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3, remembered), launch at login, a short legend, the app version and a GitHub link. Closing the panel always brings you back to the main view.
+- **Light on battery:** about 0% CPU between refreshes. Nothing runs while the Mac sleeps; it refreshes once a few seconds after waking.
 - **No Dock icon, no window.** Single Swift file, no dependencies.
 
 > Unofficial. Not affiliated with or endorsed by Anthropic. It uses the same undocumented endpoint Claude Code uses, which may change without notice.
