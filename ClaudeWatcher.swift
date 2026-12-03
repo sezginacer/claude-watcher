@@ -235,6 +235,24 @@ extension View {
     }
 }
 
+// Drawn by hand: the system ProgressView shades the tint, so it looked darker than the rings.
+struct Bar: View {
+    let percent: Double
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(levelColor(percent))
+                    .frame(width: max(6, g.size.width * min(percent, 100) / 100))
+                    .opacity(percent > 0 ? 1 : 0)
+            }
+        }
+        .frame(height: 6)
+        .accessibilityElement()
+        .accessibilityValue("\(Int(percent.rounded())) percent")
+    }
+}
+
 struct Card: View {
     let l: Limit
     var body: some View {
@@ -247,7 +265,7 @@ struct Card: View {
                         .foregroundStyle(levelColor(p))
                 }
             }
-            if let p = l.percent { ProgressView(value: min(p, 100), total: 100).tint(levelColor(p)) }
+            if let p = l.percent { Bar(percent: p) }
             if l.resetsAt != nil { Text(resetText(l.resetsAt)).font(.caption2).foregroundStyle(.secondary) }
             ForEach(l.details, id: \.0) { k, v in
                 HStack { Text(k); Spacer(); Text(v).monospacedDigit() }
