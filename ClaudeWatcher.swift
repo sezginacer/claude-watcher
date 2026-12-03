@@ -18,11 +18,15 @@ final class Usage: ObservableObject {
     @Published var error: String?
     @Published var updated: Date?
     @Published var loading = false
+    @Published var refreshCount = 0          // bumps once per refresh; drives one spin of the icon
     @Published var rateLimitedUntil: Date?   // set on HTTP 429; no requests until then
     private var timer: Timer?
     // Minutes between refreshes, remembered across launches.
     @Published var interval: Int = UserDefaults.standard.object(forKey: "interval") as? Int ?? 3 {
         didSet { UserDefaults.standard.set(interval, forKey: "interval"); schedule() }
+    }
+    @Published var menuStyle = MenuStyle(rawValue: UserDefaults.standard.string(forKey: "menuStyle") ?? "") ?? .bars {
+        didSet { UserDefaults.standard.set(menuStyle.rawValue, forKey: "menuStyle") }
     }
 
     init() {
@@ -119,6 +123,7 @@ final class Usage: ObservableObject {
     func refresh() async {
         guard !loading, !rateLimited else { return }
         loading = true
+        refreshCount += 1
         let started = Date()
         defer {
             // Keep the spinner visible briefly even when the request is instant.
@@ -159,10 +164,12 @@ final class Usage: ObservableObject {
         }
     }
 
-    static let names = ["five_hour": "Session (5h)", "seven_day": "Weekly · all models",
+    static let names = ["five_hour": "Session", "seven_day": "Week",
                         "seven_day_opus": "Weekly · Opus", "seven_day_sonnet": "Weekly · Sonnet",
                         "seven_day_oauth_apps": "Weekly · OAuth apps", "extra_usage": "Extra usage"]
     static let order = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps", "extra_usage"]
+
+    static let subtitles = ["five_hour": "5h", "seven_day": "all models"]
 
     static func title(_ key: String) -> String { names[key] ?? key.replacingOccurrences(of: "_", with: " ").capitalized }
 
@@ -212,26 +219,33 @@ func resetText(_ d: Date?) -> String {
     let (days, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60)
     let rel = days > 0 ? "\(days)d \(h)h" : h > 0 ? "\(h)h \(m)m" : "\(m)m"
     let cal = Calendar.current
-    let day = cal.isDateInToday(d) ? "Today" : cal.isDateInTomorrow(d) ? "Tomorrow" : d.formatted(.dateTime.weekday(.abbreviated))
-    return "Resets in \(rel) · \(day) \(d.formatted(date: .omitted, time: .shortened))"
+    let day = cal.isDateInToday(d) ? "Today" : cal.isDateInTomorrow(d) ? "Tomorrow" : d.formatted(.dateTime.weekday(.wide))
+    return "Resets in \(rel) · \(day), \(d.formatted(date: .omitted, time: .shortened))"
 }
 
-// Menu bar icon: two concentric rings, outer = session, inner = weekly. Template, so it follows light/dark bar.
-func ringIcon(outer: Double, inner: Double, alert: Bool) -> NSImage {
+enum MenuStyle: String, CaseIterable, Identifiable {
+    case bars, rings, numbers
+    var id: String { rawValue }
+    var label: String { ["bars": "Bars", "rings": "Rings", "numbers": "Numbers"][rawValue]! }
+}
+
+// Menu bar icon (Rings style): concentric rings, outer = session, inner = week.
+// Template image, so it follows the light/dark menu bar. A centre dot flags an error or a limit above 90%.
+func ringIcon(outer: Double, inner: Double, alert: Bool, dimmed: Bool = false) -> NSImage {
     let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
         let c = NSPoint(x: rect.midX, y: rect.midY)
         func ring(_ r: CGFloat, _ w: CGFloat, _ p: Double) {
             let track = NSBezierPath()
             track.appendArc(withCenter: c, radius: r, startAngle: 0, endAngle: 360)
             track.lineWidth = w
-            NSColor.black.withAlphaComponent(0.25).setStroke()
+            NSColor.black.withAlphaComponent(0.3).setStroke()
             track.stroke()
             guard p > 0 else { return }
             let arc = NSBezierPath()
             arc.appendArc(withCenter: c, radius: r, startAngle: 90, endAngle: 90 - 360 * min(p, 100) / 100, clockwise: true)
             arc.lineWidth = w
             arc.lineCapStyle = .round
-            NSColor.black.setStroke()
+            NSColor.black.withAlphaComponent(dimmed ? 0.45 : 1).setStroke()
             arc.stroke()
         }
         ring(7.2, 2.4, outer)
@@ -243,77 +257,127 @@ func ringIcon(outer: Double, inner: Double, alert: Bool) -> NSImage {
     return img
 }
 
-struct Ring: View {
-    let outer: Double, inner: Double
-    func arc(_ p: Double, _ w: CGFloat) -> some View {
-        ZStack {
-            Circle().stroke(.quaternary, lineWidth: w)
-            Circle().trim(from: 0, to: min(p, 100) / 100)
-                .stroke(levelColor(p), style: StrokeStyle(lineWidth: w, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .opacity(p > 0 ? 1 : 0)  // a round cap would still draw a dot at 0%
+// Menu bar icon (Bars style, default): two stacked bars like the panel, top = session, bottom = week. Template image,
+// so it follows the light/dark menu bar. A dot on the right flags an error or a limit above 90%.
+func barsIcon(session: Double, week: Double, alert: Bool, dimmed: Bool = false) -> NSImage {
+    let width: CGFloat = alert ? 25 : 20
+    let img = NSImage(size: NSSize(width: width, height: 14), flipped: false) { _ in
+        func bar(_ y: CGFloat, _ p: Double) {
+            NSColor.black.withAlphaComponent(0.3).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 1, y: y, width: 18, height: 4), xRadius: 2, yRadius: 2).fill()
+            guard p > 0 else { return }
+            NSColor.black.withAlphaComponent(dimmed ? 0.45 : 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 1, y: y, width: max(4, 18 * CGFloat(min(p, 100)) / 100), height: 4), xRadius: 2, yRadius: 2).fill()
         }
+        bar(8, session)
+        bar(2, week)
+        if alert { NSColor.black.setFill(); NSBezierPath(ovalIn: NSRect(x: 21, y: 5, width: 4, height: 4)).fill() }
+        return true
     }
-    var body: some View {
-        ZStack {
-            arc(outer, 7)
-            arc(inner, 6).padding(11)
-        }
-        .frame(width: 64, height: 64)
-    }
+    img.isTemplate = true
+    return img
 }
 
+// Supporting text (resets, subtitles, notes): brighter than system .secondary, which read as faint.
+let subtleText = Color.primary.opacity(0.72)
+
+// Empty part of rings and bars: crisper than .quaternary, shared so both match.
+let trackColor = Color.primary.opacity(0.2)
+
 extension View {
-    // One rounded, soft box style for every section (panel cards and settings).
-    func cardBackground() -> some View {
-        background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    func page(visible: Bool) -> some View {
+        frame(maxHeight: .infinity, alignment: .top)
+            .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
     }
 }
 
 // Drawn by hand: the system ProgressView shades the tint, so it looked darker than the rings.
 struct Bar: View {
     let percent: Double
+    var dimmed = false
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
+                Capsule().fill(trackColor)
                 Capsule().fill(levelColor(percent))
-                    .frame(width: max(6, g.size.width * min(percent, 100) / 100))
-                    .opacity(percent > 0 ? 1 : 0)
+                    .frame(width: max(4, g.size.width * min(percent, 100) / 100))
+                    .opacity(percent > 0 ? (dimmed ? 0.45 : 1) : 0)
             }
         }
-        .frame(height: 6)
+        .frame(height: 4)
         .accessibilityElement()
         .accessibilityValue("\(Int(percent.rounded())) percent")
     }
 }
 
-struct Card: View {
-    let l: Limit
-    var empty = false  // rate limited: show the card with an empty bar and no numbers
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(l.title).font(.subheadline.weight(.medium))
-                Spacer()
-                if empty {
-                    Text("–").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                } else if let p = l.percent {
-                    Text("\(Int(p.rounded()))%").font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(levelColor(p))
-                }
-            }
-            if let p = l.percent { Bar(percent: empty ? 0 : p) }
-            if l.resetsAt != nil, !empty { Text(resetText(l.resetsAt)).font(.caption2).foregroundStyle(.secondary) }
-            ForEach(l.details, id: \.0) { k, v in
-                HStack { Text(k); Spacer(); Text(v).monospacedDigit() }
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
+// Shared look for all icon buttons (refresh, settings, quit, back, GitHub).
+struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { IconButton(configuration: configuration) }
+
+    struct IconButton: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hover = false
+        var body: some View {
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 26, height: 26)
+                .foregroundStyle(.primary)
+                .opacity(!enabled ? 0.35 : configuration.isPressed ? 0.55 : 1)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(.primary.opacity(hover && enabled ? 0.1 : 0)))
+                .contentShape(Rectangle())
+                .onHover { hover = $0 }
         }
-        .padding(10)
-        .cardBackground()
     }
 }
+
+// One limit: title, percent, thin bar, reset time. No card around it (design C).
+struct LimitRow: View {
+    let l: Limit
+    var empty = false   // no data yet (e.g. 429 right at launch): empty bar, no numbers
+    var dimmed = false  // rate limited with earlier data: keep the last values, faded
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(l.title).font(.system(size: 12, weight: .semibold))
+                if let sub = Usage.subtitles[l.id] { Text(sub).font(.system(size: 11)).foregroundStyle(subtleText) }
+                Spacer()
+                if empty {
+                    Text("–").font(.system(size: 12, weight: .semibold)).foregroundStyle(subtleText)
+                } else if let p = l.percent {
+                    Text("\(Int(p.rounded()))%").font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(levelColor(p)).opacity(dimmed ? 0.45 : 1)
+                }
+            }
+            if let p = l.percent { Bar(percent: empty ? 0 : p, dimmed: dimmed) }
+            Text(empty ? "Waiting for data" : resetText(l.resetsAt))
+                .font(.system(size: 11)).foregroundStyle(subtleText)
+        }
+    }
+}
+
+// Tinted message box for rate limiting and errors.
+struct Notice: View {
+    let icon: String, title: String, message: String, tint: Color
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(message).font(.system(size: 11)).foregroundStyle(subtleText).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+let peach = Color(red: 0.93, green: 0.65, blue: 0.40)
+let softRed = Color(red: 0.89, green: 0.45, blue: 0.47)
 
 // macOS owns this setting (System Settings → Login Items), so the toggle reads it back instead of storing a copy.
 struct LaunchAtLogin: View {
@@ -322,8 +386,8 @@ struct LaunchAtLogin: View {
     private let bundled = Bundle.main.bundleIdentifier != nil  // bare dev binary can't register
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Toggle("Launch at login", isOn: Binding(get: { on }, set: { want in
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { on }, set: { want in
                 do {
                     try want ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
                     error = nil
@@ -331,15 +395,17 @@ struct LaunchAtLogin: View {
                     self.error = error.localizedDescription
                 }
                 on = SMAppService.mainApp.status == .enabled
-            }))
+            })) {
+                Text("Launch at login").font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch).controlSize(.small)
             .disabled(!bundled)
             if !bundled {
-                Text("Only works when run as Claude Watcher.app").font(.caption2).foregroundStyle(.secondary)
+                Text("Only works when run as Claude Watcher.app").font(.system(size: 11)).foregroundStyle(subtleText)
             } else if let error {
-                Text(error).font(.caption2).foregroundStyle(.orange)
+                Text(error).font(.system(size: 11)).foregroundStyle(softRed)
             }
         }
-        .font(.caption)
         .onAppear { on = SMAppService.mainApp.status == .enabled }
     }
 }
@@ -353,16 +419,30 @@ struct RoundedWindow: NSViewRepresentable {
 }
 
 final class RoundingView: NSView {
+    static weak var panelWindow: NSWindow?  // the menu bar panel; lets Panel tell its own close apart from popups
     let radius: CGFloat
     private var observer: NSObjectProtocol?
 
     init(radius: CGFloat) { self.radius = radius; super.init(frame: .zero) }
+
+    // MenuBarExtra grows its window with the content but never shrinks it (e.g. after the 429 notice goes
+    // away), leaving empty space. Resize to the content, keeping the top edge pinned under the menu bar.
+    static func fit(height: CGFloat) {
+        guard height > 0, let w = panelWindow, let content = w.contentView else { return }
+        let target = w.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: content.frame.width, height: height))).height
+        guard abs(w.frame.height - target) > 0.5 else { return }
+        var f = w.frame
+        f.origin.y += f.height - target
+        f.size.height = target
+        w.setFrame(f, display: true)
+    }
     required init?(coder: NSCoder) { fatalError() }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         guard let window else { return }
+        Self.panelWindow = window
         observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             self?.apply()
         }
@@ -401,87 +481,97 @@ final class RoundingView: NSView {
     }
 }
 
+struct ContentHeight: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
-        Group {
-            if showSettings {
-                SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
-            } else {
-                main
-            }
+        // Both pages are always laid out, one hidden, so the window keeps the larger size and
+        // doesn't jump when switching between them.
+        ZStack(alignment: .top) {
+            main.page(visible: !showSettings)
+            SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300).page(visible: showSettings)
         }
+        .fixedSize(horizontal: false, vertical: true)  // natural height, so it can shrink again
+        .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
+        .onPreferenceChange(ContentHeight.self) { RoundingView.fit(height: $0) }
         .background(RoundedWindow(radius: 18))
-        // Panel closes when it loses focus; next open should start on the main view, not Settings.
-        // MenuBarExtra hides the panel without a reliable onDisappear; any of these means it closed.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            showSettings = false
-        }
+        // Next open should start on the main view. Only react to the panel window itself actually going
+        // away: a picker menu or the login-item prompt also steal focus but leave the panel on screen.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
-            if let w = n.object as? NSWindow, !w.occlusionState.contains(.visible) { showSettings = false }
+            if let w = n.object as? NSWindow, w === RoundingView.panelWindow, !w.occlusionState.contains(.visible) { showSettings = false }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            showSettings = false
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { n in
+            guard let w = n.object as? NSWindow, w === RoundingView.panelWindow else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if !w.isVisible { showSettings = false } }
         }
+    }
+
+    // Header status: dot color and label summarise the state at a glance.
+    var status: (Color, String) {
+        if usage.rateLimited { return (peach, "Rate limited") }
+        if usage.error != nil { return (softRed, "Error") }
+        if usage.limits.isEmpty { return (subtleText, "Loading") }
+        return (levelColor(usage.peak), "Normal")
     }
 
     var main: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                Ring(outer: usage.showsData ? usage.session : 0, inner: usage.showsData ? usage.weekly : 0)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Claude Limits").font(.headline)
-                    Text(!usage.showsData ? "Session – · Week –" : "Session \(Int(usage.session.rounded()))% · Week \(Int(usage.weekly.rounded()))%")
-                        .font(.caption.monospacedDigit())
-                    if let u = usage.updated {
-                        Text("Updated \(u.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
+            HStack(spacing: 8) {
+                Circle().fill(status.0).frame(width: 7, height: 7)
+                Text("Claude Usage").font(.system(size: 13, weight: .semibold))
                 Spacer()
+                // The notice below already explains rate limits and errors, so the label only shows otherwise.
+                if !usage.rateLimited && usage.error == nil {
+                    Text(status.1).font(.system(size: 11, weight: .medium)).foregroundStyle(subtleText)
+                }
             }
             if let until = usage.rateLimitedUntil, usage.rateLimited {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Too many requests").font(.caption.weight(.semibold))
-                        Text("Anthropic is rate limiting usage checks. Please wait, it retries \(until.formatted(.relative(presentation: .named))).")
-                            .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                } icon: { Image(systemName: "hourglass").foregroundStyle(.secondary) }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
+                Notice(icon: "hourglass", title: "Too many requests",
+                       message: "Anthropic is limiting usage checks. Retrying \(until.formatted(.relative(presentation: .named))).", tint: peach)
             }
             if let e = usage.error {
-                Label(e, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.orange)
+                Notice(icon: "exclamationmark.triangle", title: "Can't load usage", message: e, tint: softRed)
             }
-            ForEach(usage.limits) { Card(l: $0, empty: usage.rateLimited) }
-            if !usage.inactive.isEmpty {
-                Text("Not active: " + usage.inactive.joined(separator: ", "))
-                    .font(.caption2).foregroundStyle(.tertiary)
+            ForEach(Array(usage.limits.enumerated()), id: \.element.id) { i, l in
+                if i > 0 { Divider() }
+                // updated is only set by a successful fetch, so placeholder rows show as empty.
+                LimitRow(l: l, empty: usage.updated == nil, dimmed: usage.rateLimited)
             }
+            Spacer(minLength: 0)
             Divider()
             HStack {
                 Button { Task { await usage.refresh() } } label: {
-                    // Angle from the clock, not a repeatForever animation: that one also animated the
-                    // button's position, so the icon drifted.
-                    TimelineView(.animation(paused: !usage.loading)) { t in
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(usage.loading ? t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.8) / 0.8 * 360 : 0))
+                    // The glyph isn't square, so rotating it ourselves wobbled. macOS 15+ rotates it
+                    // around the symbol's own anchor; older systems get the native spinner.
+                    Group {
+                        if #available(macOS 15, *) {
+                            Image(systemName: "arrow.clockwise").symbolEffect(.rotate, options: .speed(2), value: usage.refreshCount)
+                        } else if usage.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
                     }
-                    .frame(width: 18, height: 18)
                     .accessibilityLabel("Refresh")
                 }
-                .disabled(usage.loading || usage.rateLimited)
+                .disabled(usage.rateLimited)  // not while loading: the spin would look greyed out
                 .help(usage.rateLimited ? "Rate limited, please wait" : "Refresh")
+                if let u = usage.updated {
+                    Text("Updated \(u.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 11)).foregroundStyle(subtleText)
+                }
                 Spacer()
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     .help("Settings")
                 Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
                     .help("Quit")
             }
-            // Icon only; labels stay for VoiceOver and the hover tooltip.
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless).font(.body).foregroundStyle(.secondary)
+            .buttonStyle(IconButtonStyle())
+            .padding(.horizontal, -5)  // edge glyphs line up with the cards, not their hit boxes
         }
         .padding(16)
         .frame(width: 300)
@@ -530,6 +620,54 @@ struct GitHubMark: Shape {
     }
 }
 
+// What sits in the menu bar; style picked in Settings.
+// The menu bar drops SwiftUI modifiers like opacity on its label, so icon and text are drawn into one
+// template image ourselves; template images keep their alpha, which is how the dimmed state survives.
+func menuImage(icon: NSImage?, text: String, alpha: CGFloat) -> NSImage {
+    let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+    let textSize = (text as NSString).size(withAttributes: [.font: font])
+    let iconWidth = icon?.size.width ?? 0
+    let gap: CGFloat = icon == nil ? 0 : 4
+    let height = max(18, ceil(textSize.height), icon?.size.height ?? 0)
+    let img = NSImage(size: NSSize(width: ceil(iconWidth + gap + textSize.width), height: height), flipped: false) { _ in
+        if let icon {
+            icon.draw(in: NSRect(x: 0, y: (height - icon.size.height) / 2, width: icon.size.width, height: icon.size.height),
+                      from: .zero, operation: .sourceOver, fraction: 1)  // icons dim their own fill, tracks stay visible
+        }
+        (text as NSString).draw(at: NSPoint(x: iconWidth + gap, y: (height - textSize.height) / 2),
+                                withAttributes: [.font: font, .foregroundColor: NSColor.black.withAlphaComponent(alpha)])
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
+
+struct MenuLabel: View {
+    @ObservedObject var usage: Usage
+    var body: some View {
+        // While rate limited the menu bar keeps the last real values, just dimmed (the panel explains why).
+        // updated is only set by a successful fetch, so placeholder rows never count as data here.
+        let real = usage.updated != nil && !usage.limits.isEmpty
+        let s = real ? usage.session : 0, w = real ? usage.weekly : 0
+        let alert = usage.error != nil || usage.peak >= 90
+        let pct = { (v: Double) in "\(Int(v.rounded()))%" }
+        let dim = usage.rateLimited || !real
+        let (icon, text): (NSImage?, String) = {
+            switch usage.menuStyle {
+            case .bars: return (barsIcon(session: s, week: w, alert: alert, dimmed: dim), real ? pct(s) : "n/a")
+            case .rings: return (ringIcon(outer: s, inner: w, alert: alert, dimmed: dim), real ? "\(pct(s)) · \(pct(w))" : "n/a")
+            case .numbers:
+                // No icon to carry the alert dot, so a small symbol stands in for it.
+                let mark = alert ? NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 12, weight: .regular)) : nil
+                return (mark, real ? "\(Int(s.rounded())) · \(Int(w.rounded()))" : "n/a")
+            }
+        }()
+        Image(nsImage: menuImage(icon: icon, text: text, alpha: dim ? 0.45 : 1))
+            .accessibilityLabel("Claude usage \(text)")
+    }
+}
+
 // Shown in place of the panel (a separate window is awkward for a Dock-less menu bar app).
 struct SettingsView: View {
     @ObservedObject var usage: Usage
@@ -537,43 +675,46 @@ struct SettingsView: View {
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button(action: close) { Label("Back", systemImage: "chevron.left") }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary).help("Back")
+                    .buttonStyle(IconButtonStyle()).help("Back").padding(.leading, -5)
                 Spacer()
-                Text("Settings").font(.headline)
+                Text("Settings").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Color.clear.frame(width: 12, height: 1)
+                Color.clear.frame(width: 21, height: 1)  // balances the back button so the title is centered
             }
-            VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Refresh every").font(.system(size: 12, weight: .medium))
+                Spacer()
                 Picker("Refresh every", selection: $usage.interval) {
                     ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
                 }
-                LaunchAtLogin()
+                .labelsHidden().fixedSize()
             }
-            .font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
-            VStack(alignment: .leading, spacing: 6) {
-                info("circle.circle", "Outer ring: 5-hour session limit. Inner ring: weekly limit.")
-                info("paintpalette", "Green under 70%, orange under 90%, red from 90%.")
-                info("key", "Uses the Claude Code login in your Keychain. Data comes only from Anthropic's API.")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
+            Divider()
             HStack {
-                Text("v\(version)").font(.caption).foregroundStyle(.secondary)
+                Text("Menu bar").font(.system(size: 12, weight: .medium))
                 Spacer()
-                Link(destination: URL(string: "https://github.com/sezginacer/claude-watcher")!) {
-                    GitHubMark().frame(width: 15, height: 15).accessibilityLabel("GitHub")
+                Picker("Menu bar", selection: $usage.menuStyle) {
+                    ForEach(MenuStyle.allCases) { Text($0.label).tag($0) }
                 }
-                .foregroundStyle(.secondary).help("GitHub")
+                .labelsHidden().fixedSize()  // same pop-up style as "Refresh every"
+            }
+            Divider()
+            LaunchAtLogin()
+            Divider()
+            Spacer(minLength: 0)
+            HStack {
+                Text("v\(version)").font(.system(size: 11)).foregroundStyle(subtleText)
+                Spacer()
+                Button { NSWorkspace.shared.open(URL(string: "https://github.com/sezginacer/claude-watcher")!) } label: {
+                    GitHubMark().frame(width: 16, height: 16).accessibilityLabel("GitHub")
+                }
+                .buttonStyle(IconButtonStyle()).help("GitHub").padding(.trailing, -5)
             }
         }
         .padding(16)
-    }
-
-    func info(_ icon: String, _ text: String) -> some View {
-        Label { Text(text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
-            .font(.caption2)
     }
 }
 
@@ -585,12 +726,7 @@ struct ClaudeWatcherApp: App {
         MenuBarExtra {
             Panel(usage: usage)
         } label: {
-            HStack(spacing: 4) {
-                Image(nsImage: ringIcon(outer: usage.showsData ? usage.session : 0, inner: usage.showsData ? usage.weekly : 0,
-                                        alert: usage.error != nil || usage.rateLimited || usage.peak >= 90))
-                Text(!usage.showsData ? "–" : "\(Int(usage.session.rounded()))% · \(Int(usage.weekly.rounded()))%")
-                    .monospacedDigit()
-            }
+            MenuLabel(usage: usage)
         }
         .menuBarExtraStyle(.window)
     }

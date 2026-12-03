@@ -4,22 +4,23 @@
 
 <p align="center">A tiny macOS menu bar app that shows your Claude plan usage limits at a glance.</p>
 
-<p align="center"><img src="docs/menubar.png" height="30" alt="Menu bar item showing 23% · 17%"></p>
+<p align="center"><img src="docs/menubar.png" width="74" alt="Menu bar item: two stacked bars and 42%"></p>
 
 <p align="center">
-  <img src="docs/panel.png" width="302" alt="Panel showing session and weekly usage">
+  <img src="docs/panel.png" width="300" alt="Panel showing session and weekly usage">
   &nbsp;&nbsp;
-  <img src="docs/settings.png" width="302" alt="Settings screen">
+  <img src="docs/settings.png" width="300" alt="Settings screen">
 </p>
 
 ---
 
 Claude Watcher lives in the menu bar and shows how much of your **5-hour session** and **weekly** Claude limits you've used, the same numbers Claude Code's `/usage` command shows.
 
-- **Menu bar:** two concentric rings (outer = session, inner = weekly) plus `42% · 18%`. A dot appears in the middle when a limit passes 90% or something is wrong.
-- **Panel:** click the icon for a rounded panel with rings, a progress bar per limit and the time each one resets ("Resets in 2h 14m · Fri 14:00"). Pastel colors: sage green under 70%, peach under 90%, soft red from 90%.
+- **Menu bar:** two stacked bars (top = session, bottom = week) plus the session percent. A dot flags a limit above 90% or an error. Pick **Bars**, **Rings** (double ring + both percents) or **Numbers** (`42 · 18`, no icon) in Settings.
+- **Panel:** a status line, then one row per limit with its percent, a thin bar and when it resets ("Resets in 2h 14m · Tomorrow, 0:21"). Pastel colors: sage green under 70%, peach under 90%, soft red from 90%.
+- **Rate limits and errors:** a tinted notice explains what happened; on HTTP 429 the bars go empty and the app waits before retrying on its own.
 - **Icon-only controls:** refresh, settings and quit at the bottom of the panel; hover for a tooltip.
-- **Settings** (gear icon): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3, remembered), launch at login, a short legend, the app version and a GitHub link. Closing the panel always brings you back to the main view.
+- **Settings** (gear icon): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3), menu bar style, launch at login, the app version and a GitHub link. Choices are remembered. Panel and settings share one size, and closing the panel always brings you back to the main view.
 - **Light on battery:** about 0% CPU between refreshes. Nothing runs while the Mac sleeps; it refreshes once a few seconds after waking.
 - **No Dock icon, no window.** Single Swift file, no dependencies.
 
@@ -105,6 +106,7 @@ Nothing is sent anywhere except Anthropic's own API. No analytics.
 | `Info.plist` | App bundle metadata (`LSUIElement` hides the Dock icon) |
 | `build.sh` | Builds the universal `.app`, icon and zip |
 | `scripts/make-icon.swift` | Draws the app icon |
+| `scripts/snapshot.sh` | Regenerates the README screenshots from the real views with sample data (no keychain, no network) |
 
 ## License
 
