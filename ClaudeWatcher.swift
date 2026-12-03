@@ -288,21 +288,60 @@ struct LaunchAtLogin: View {
     }
 }
 
-// MenuBarExtra gives no corner-radius API, so round the hosting window's content layer directly.
+// MenuBarExtra gives no corner-radius API. Round it ourselves, and again on every resize:
+// switching to Settings resizes the window and macOS redraws it with square corners.
 struct RoundedWindow: NSViewRepresentable {
     let radius: CGFloat
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async {
-            guard let window = view.window, let content = window.contentView else { return }
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            content.wantsLayer = true
-            content.layer?.cornerRadius = radius
-            content.layer?.cornerCurve = .continuous
-            content.layer?.masksToBounds = true
-            window.invalidateShadow()
+    func makeNSView(context: Context) -> RoundingView { RoundingView(radius: radius) }
+    func updateNSView(_ view: RoundingView, context: Context) { DispatchQueue.main.async { view.apply() } }
+}
+
+final class RoundingView: NSView {
+    let radius: CGFloat
+    private var observer: NSObjectProtocol?
+
+    init(radius: CGFloat) { self.radius = radius; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        guard let window else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+            self?.apply()
         }
+        apply()
+    }
+
+    // Stretchable rounded mask: the system blur view takes it and keeps it through resizes.
+    private lazy var mask: NSImage = {
+        let side = radius * 2 + 1
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: self.radius, yRadius: self.radius).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        img.resizingMode = .stretch
+        return img
+    }()
+
+    func apply() {
+        guard let window, let content = window.contentView else { return }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        func walk(_ v: NSView) {
+            (v as? NSVisualEffectView)?.maskImage = mask
+            v.subviews.forEach(walk)
+        }
+        walk(content.superview ?? content)
+        for v in [content, content.superview].compactMap({ $0 }) {
+            v.wantsLayer = true
+            v.layer?.cornerRadius = radius
+            v.layer?.cornerCurve = .continuous
+            v.layer?.masksToBounds = true
+        }
+        window.invalidateShadow()
     }
 }
 
