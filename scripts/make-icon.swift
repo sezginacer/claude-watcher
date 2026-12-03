@@ -24,8 +24,9 @@ let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rec
         color.setStroke()
         arc.stroke()
     }
-    ring(290, 74, 0.72, NSColor(calibratedRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)) // session
-    ring(180, 64, 0.38, NSColor(calibratedRed: 0.35, green: 0.78, blue: 0.55, alpha: 1)) // weekly
+    // Same pastel palette as the app: peach for session, sage green for weekly.
+    ring(290, 74, 0.72, NSColor(calibratedRed: 0.93, green: 0.65, blue: 0.40, alpha: 1)) // session
+    ring(180, 64, 0.38, NSColor(calibratedRed: 0.36, green: 0.70, blue: 0.54, alpha: 1)) // weekly
     return true
 }
 

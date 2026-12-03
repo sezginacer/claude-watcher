@@ -4,6 +4,14 @@
 
 <p align="center">A tiny macOS menu bar app that shows your Claude plan usage limits at a glance.</p>
 
+<p align="center"><img src="docs/menubar.png" height="30" alt="Menu bar item showing 23% · 17%"></p>
+
+<p align="center">
+  <img src="docs/panel.png" width="302" alt="Panel showing session and weekly usage">
+  &nbsp;&nbsp;
+  <img src="docs/settings.png" width="302" alt="Settings screen">
+</p>
+
 ---
 
 Claude Watcher lives in the menu bar and shows how much of your **5-hour session** and **weekly** Claude limits you've used, the same numbers Claude Code's `/usage` command shows.

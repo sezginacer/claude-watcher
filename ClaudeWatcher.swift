@@ -146,7 +146,7 @@ final class Usage: ObservableObject {
             if value is NSNull { inactive.append(key); continue }
             guard let v = value as? [String: Any] else { general.append((title(key), show(value))); continue }
             let r = (v["resets_at"] as? String).flatMap { iso.date(from: $0) ?? isoPlain.date(from: $0) }
-            let details = v.filter { !["utilization", "resets_at"].contains($0.key) && !($0.value is NSNull) }
+            let details = v.filter { !["utilization", "utilization_precise", "resets_at"].contains($0.key) && !($0.value is NSNull) }
                 .map { (title($0.key), show($0.value)) }.sorted { $0.0 < $1.0 }
             limits.append(Limit(id: key, title: title(key), percent: (v["utilization"] as? NSNumber)?.doubleValue,
                                 resetsAt: r, details: details))
@@ -158,7 +158,12 @@ final class Usage: ObservableObject {
     }
 }
 
-func levelColor(_ p: Double) -> Color { p >= 90 ? .red : p >= 70 ? .orange : .green }
+// Pastel palette (matches the app icon) instead of loud system colors.
+func levelColor(_ p: Double) -> Color {
+    p >= 90 ? Color(red: 0.89, green: 0.45, blue: 0.47)       // soft red
+    : p >= 70 ? Color(red: 0.93, green: 0.65, blue: 0.40)     // peach
+    : Color(red: 0.36, green: 0.70, blue: 0.54)               // sage green
+}
 
 func resetText(_ d: Date?) -> String {
     guard let d else { return "" }
@@ -267,14 +272,35 @@ struct LaunchAtLogin: View {
     }
 }
 
+// MenuBarExtra gives no corner-radius API, so round the hosting window's content layer directly.
+struct RoundedWindow: NSViewRepresentable {
+    let radius: CGFloat
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = view.window, let content = window.contentView else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            content.wantsLayer = true
+            content.layer?.cornerRadius = radius
+            content.layer?.cornerCurve = .continuous
+            content.layer?.masksToBounds = true
+            window.invalidateShadow()
+        }
+    }
+}
+
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
-        if showSettings {
-            SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
-        } else {
-            main
+        Group {
+            if showSettings {
+                SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
+            } else {
+                main
+            }
         }
+        .background(RoundedWindow(radius: 18))
     }
 
     var main: some View {
@@ -304,11 +330,16 @@ struct Panel: View {
             Divider()
             HStack {
                 Button { Task { await usage.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .help("Refresh")
                 Spacer()
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                Button("Quit") { NSApp.terminate(nil) }
+                    .help("Settings")
+                Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
+                    .help("Quit")
             }
-            .buttonStyle(.borderless).font(.caption)
+            // Icon only; labels stay for VoiceOver and the hover tooltip.
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless).font(.body).foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(width: 300)
@@ -345,12 +376,11 @@ struct SettingsView: View {
                     info("circle.circle", "Outer ring: 5-hour session limit. Inner ring: weekly limit.")
                     info("paintpalette", "Green under 70%, orange under 90%, red from 90%.")
                     info("key", "Uses the Claude Code login in your Keychain. Data comes only from Anthropic's API.")
-                    info("exclamationmark.bubble", "Unofficial app, not affiliated with Anthropic.")
                 }
                 .padding(4)
             }
             HStack {
-                Text("Claude Watcher \(version)").font(.caption2).foregroundStyle(.secondary)
+                Text("v\(version)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Link("GitHub", destination: URL(string: "https://github.com/sezginacer/claude-watcher")!).font(.caption)
             }
