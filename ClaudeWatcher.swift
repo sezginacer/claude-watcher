@@ -462,10 +462,14 @@ struct Panel: View {
             Divider()
             HStack {
                 Button { Task { await usage.refresh() } } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .rotationEffect(.degrees(usage.loading ? 360 : 0))
-                        .animation(usage.loading ? .linear(duration: 0.8).repeatForever(autoreverses: false) : nil, value: usage.loading)
-                        .accessibilityLabel("Refresh")
+                    // Angle from the clock, not a repeatForever animation: that one also animated the
+                    // button's position, so the icon drifted.
+                    TimelineView(.animation(paused: !usage.loading)) { t in
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(usage.loading ? t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.8) / 0.8 * 360 : 0))
+                    }
+                    .frame(width: 18, height: 18)
+                    .accessibilityLabel("Refresh")
                 }
                 .disabled(usage.loading || usage.rateLimited)
                 .help(usage.rateLimited ? "Rate limited, please wait" : "Refresh")
