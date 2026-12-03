@@ -301,6 +301,10 @@ struct Panel: View {
             }
         }
         .background(RoundedWindow(radius: 18))
+        // Panel closes when it loses focus; next open should start on the main view, not Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            showSettings = false
+        }
     }
 
     var main: some View {
