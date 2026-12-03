@@ -1,0 +1,299 @@
+// Claude limit watcher: menu bar only. Build: swiftc -O -parse-as-library ClaudeWatcher.swift -o ClaudeWatcher
+import SwiftUI
+import AppKit
+
+struct Limit: Identifiable {
+    let id: String
+    let title: String
+    let percent: Double?          // nil: entry has data but no utilization (e.g. extra usage switched off)
+    let resetsAt: Date?
+    let details: [(String, String)]
+}
+
+@MainActor
+final class Usage: ObservableObject {
+    @Published var limits: [Limit] = []
+    @Published var inactive: [String] = []   // limits the API returns as null
+    @Published var error: String?
+    @Published var updated: Date?
+    private var timer: Timer?
+    // Minutes between refreshes, remembered across launches.
+    @Published var interval: Int = UserDefaults.standard.object(forKey: "interval") as? Int ?? 3 {
+        didSet { UserDefaults.standard.set(interval, forKey: "interval"); schedule() }
+    }
+
+    init() {
+        Task { await refresh() }
+        schedule()
+    }
+
+    private func schedule() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(interval * 60), repeats: true) { _ in
+            Task { @MainActor in await self.refresh() }
+        }
+    }
+
+    func percent(_ id: String) -> Double? { limits.first(where: { $0.id == id })?.percent }
+    var session: Double { percent("five_hour") ?? limits.compactMap(\.percent).first ?? 0 }
+    var weekly: Double { percent("seven_day") ?? 0 }
+    var peak: Double { limits.compactMap(\.percent).max() ?? 0 }
+
+    static let service = "Claude Code-credentials"
+
+    @discardableResult
+    private func security(_ args: [String]) -> Data? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? data : nil
+    }
+
+    // Full credentials JSON that Claude Code stores in the login keychain.
+    private func creds() -> [String: Any]? {
+        guard let d = security(["find-generic-password", "-s", Self.service, "-w"]) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+
+    // Refresh tokens rotate, so the new pair must be written back or Claude Code CLI would be logged out.
+    private func refreshToken() async -> String? {
+        guard var all = creds(), var oauth = all["claudeAiOauth"] as? [String: Any],
+              let rt = oauth["refreshToken"] as? String else { return nil }
+        var req = URLRequest(url: URL(string: "https://console.anthropic.com/v1/oauth/token")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "grant_type": "refresh_token", "refresh_token": rt,
+            "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e"])  // Claude Code's public OAuth client id
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let access = j["access_token"] as? String else { return nil }
+        oauth["accessToken"] = access
+        if let newRt = j["refresh_token"] as? String { oauth["refreshToken"] = newRt }
+        if let exp = (j["expires_in"] as? NSNumber)?.doubleValue {
+            oauth["expiresAt"] = Int((Date().timeIntervalSince1970 + exp) * 1000)
+        }
+        all["claudeAiOauth"] = oauth
+        guard let out = try? JSONSerialization.data(withJSONObject: all),
+              let str = String(data: out, encoding: .utf8),
+              security(["add-generic-password", "-U", "-a", NSUserName(), "-s", Self.service, "-w", str]) != nil
+        else { return nil }
+        return access
+    }
+
+    private func fetch(_ token: String) async throws -> (Data, Int) {
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    func refresh() async {
+        guard let oauth = creds()?["claudeAiOauth"] as? [String: Any], var token = oauth["accessToken"] as? String
+        else { error = "Claude Code login not found in Keychain"; return }
+        let expiresAt = ((oauth["expiresAt"] as? NSNumber)?.doubleValue ?? .infinity) / 1000
+        do {
+            if expiresAt < Date().timeIntervalSince1970 + 60, let t = await refreshToken() { token = t }
+            var (data, code) = try await fetch(token)
+            if code == 401, let t = await refreshToken() { (data, code) = try await fetch(t) }
+            guard code == 200 else {
+                error = code == 401 ? "Login expired, run `claude /login` in Terminal" : "HTTP \(code)"
+                return
+            }
+            (limits, inactive) = Self.parse(data)
+            error = limits.isEmpty ? "No limit data in response" : nil
+            updated = Date()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    static let names = ["five_hour": "Session (5h)", "seven_day": "Weekly · all models",
+                        "seven_day_opus": "Weekly · Opus", "seven_day_sonnet": "Weekly · Sonnet",
+                        "seven_day_oauth_apps": "Weekly · OAuth apps", "extra_usage": "Extra usage"]
+    static let order = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps", "extra_usage"]
+
+    static func title(_ key: String) -> String { names[key] ?? key.replacingOccurrences(of: "_", with: " ").capitalized }
+
+    static func show(_ v: Any) -> String {
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "Yes" : "No" }
+            return n.doubleValue.rounded() == n.doubleValue ? "\(n.intValue)" : String(format: "%.2f", n.doubleValue)
+        }
+        return "\(v)"
+    }
+
+    // Tolerant parse: every top-level object becomes a card, every field in it is shown.
+    static func parse(_ data: Data) -> ([Limit], [String]) {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return ([], []) }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        var limits: [Limit] = []
+        var inactive: [String] = []
+        var general: [(String, String)] = []
+        for (key, value) in obj {
+            if value is NSNull { inactive.append(key); continue }
+            guard let v = value as? [String: Any] else { general.append((title(key), show(value))); continue }
+            let r = (v["resets_at"] as? String).flatMap { iso.date(from: $0) ?? isoPlain.date(from: $0) }
+            let details = v.filter { !["utilization", "resets_at"].contains($0.key) && !($0.value is NSNull) }
+                .map { (title($0.key), show($0.value)) }.sorted { $0.0 < $1.0 }
+            limits.append(Limit(id: key, title: title(key), percent: (v["utilization"] as? NSNumber)?.doubleValue,
+                                resetsAt: r, details: details))
+        }
+        if !general.isEmpty { limits.append(Limit(id: "~general", title: "Other", percent: nil, resetsAt: nil, details: general)) }
+        let rank = { (id: String) in (order.firstIndex(of: id) ?? 99, id) }
+        // Only the two limits that matter day to day: 5h session and weekly.
+        return (limits.filter { ["five_hour", "seven_day"].contains($0.id) }.sorted { rank($0.id) < rank($1.id) }, [])
+    }
+}
+
+func levelColor(_ p: Double) -> Color { p >= 90 ? .red : p >= 70 ? .orange : .green }
+
+func resetText(_ d: Date?) -> String {
+    guard let d else { return "" }
+    let s = max(0, Int(d.timeIntervalSinceNow))
+    let (days, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60)
+    let rel = days > 0 ? "\(days)d \(h)h" : h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    return "Resets in \(rel) · \(d.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
+}
+
+// Menu bar icon: two concentric rings, outer = session, inner = weekly. Template, so it follows light/dark bar.
+func ringIcon(outer: Double, inner: Double, alert: Bool) -> NSImage {
+    let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+        let c = NSPoint(x: rect.midX, y: rect.midY)
+        func ring(_ r: CGFloat, _ w: CGFloat, _ p: Double) {
+            let track = NSBezierPath()
+            track.appendArc(withCenter: c, radius: r, startAngle: 0, endAngle: 360)
+            track.lineWidth = w
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            track.stroke()
+            guard p > 0 else { return }
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: c, radius: r, startAngle: 90, endAngle: 90 - 360 * min(p, 100) / 100, clockwise: true)
+            arc.lineWidth = w
+            arc.lineCapStyle = .round
+            NSColor.black.setStroke()
+            arc.stroke()
+        }
+        ring(7.2, 2.4, outer)
+        ring(3.6, 2.0, inner)
+        if alert { NSColor.black.setFill(); NSBezierPath(ovalIn: NSRect(x: c.x - 1.3, y: c.y - 1.3, width: 2.6, height: 2.6)).fill() }
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
+
+struct Ring: View {
+    let outer: Double, inner: Double
+    func arc(_ p: Double, _ w: CGFloat) -> some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: w)
+            Circle().trim(from: 0, to: min(p, 100) / 100)
+                .stroke(levelColor(p), style: StrokeStyle(lineWidth: w, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+    }
+    var body: some View {
+        ZStack {
+            arc(outer, 7)
+            arc(inner, 6).padding(11)
+        }
+        .frame(width: 64, height: 64)
+    }
+}
+
+struct Card: View {
+    let l: Limit
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(l.title).font(.subheadline.weight(.medium))
+                Spacer()
+                if let p = l.percent {
+                    Text("\(Int(p.rounded()))%").font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(levelColor(p))
+                }
+            }
+            if let p = l.percent { ProgressView(value: min(p, 100), total: 100).tint(levelColor(p)) }
+            if l.resetsAt != nil { Text(resetText(l.resetsAt)).font(.caption2).foregroundStyle(.secondary) }
+            ForEach(l.details, id: \.0) { k, v in
+                HStack { Text(k); Spacer(); Text(v).monospacedDigit() }
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+struct Panel: View {
+    @ObservedObject var usage: Usage
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Ring(outer: usage.session, inner: usage.weekly)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Claude Limits").font(.headline)
+                    Text("Session \(Int(usage.session.rounded()))% · Week \(Int(usage.weekly.rounded()))%")
+                        .font(.caption.monospacedDigit())
+                    if let u = usage.updated {
+                        Text("Updated \(u.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+            if let e = usage.error {
+                Label(e, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            ForEach(usage.limits) { Card(l: $0) }
+            if !usage.inactive.isEmpty {
+                Text("Not active: " + usage.inactive.joined(separator: ", "))
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+            Divider()
+            Picker("Refresh every", selection: $usage.interval) {
+                ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
+            }
+            .font(.caption)
+            HStack {
+                Button { Task { await usage.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+            .buttonStyle(.borderless).font(.caption)
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+}
+
+@main
+struct ClaudeWatcherApp: App {
+    @StateObject private var usage = Usage()
+    init() { NSApplication.shared.setActivationPolicy(.accessory) } // no Dock icon
+    var body: some Scene {
+        MenuBarExtra {
+            Panel(usage: usage)
+        } label: {
+            HStack(spacing: 4) {
+                Image(nsImage: ringIcon(outer: usage.session, inner: usage.weekly,
+                                        alert: usage.error != nil || usage.peak >= 90))
+                Text(usage.limits.isEmpty ? "–" : "\(Int(usage.session.rounded()))% · \(Int(usage.weekly.rounded()))%")
+                    .monospacedDigit()
+            }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}

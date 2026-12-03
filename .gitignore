@@ -1,0 +1,4 @@
+build/
+dist/
+/ClaudeWatcher
+.DS_Store
