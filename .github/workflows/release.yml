@@ -10,9 +10,17 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
+    # Needs the macOS 26+ SDK: apps built with an older SDK run in compatibility mode
+    # (square menu bar panel, old look) on current macOS.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+
+      - name: Check SDK
+        run: |
+          SDK=$(xcrun --show-sdk-version)
+          echo "macOS SDK $SDK"
+          [ "${SDK%%.*}" -ge 26 ] || { echo "Need macOS SDK 26 or newer"; exit 1; }
 
       - name: Set version from tag
         run: |
