@@ -177,7 +177,9 @@ func resetText(_ d: Date?) -> String {
     let s = max(0, Int(d.timeIntervalSinceNow))
     let (days, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60)
     let rel = days > 0 ? "\(days)d \(h)h" : h > 0 ? "\(h)h \(m)m" : "\(m)m"
-    return "Resets in \(rel) · \(d.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
+    let cal = Calendar.current
+    let day = cal.isDateInToday(d) ? "Today" : cal.isDateInTomorrow(d) ? "Tomorrow" : d.formatted(.dateTime.weekday(.abbreviated))
+    return "Resets in \(rel) · \(day) \(d.formatted(date: .omitted, time: .shortened))"
 }
 
 // Menu bar icon: two concentric rings, outer = session, inner = weekly. Template, so it follows light/dark bar.
@@ -226,6 +228,13 @@ struct Ring: View {
     }
 }
 
+extension View {
+    // One rounded, soft box style for every section (panel cards and settings).
+    func cardBackground() -> some View {
+        background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 struct Card: View {
     let l: Limit
     var body: some View {
@@ -246,7 +255,7 @@ struct Card: View {
             }
         }
         .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .cardBackground()
     }
 }
 
@@ -422,23 +431,19 @@ struct SettingsView: View {
                 Spacer()
                 Color.clear.frame(width: 12, height: 1)
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("Refresh every", selection: $usage.interval) {
-                        ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
-                    }
-                    LaunchAtLogin()
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Refresh every", selection: $usage.interval) {
+                    ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
                 }
-                .font(.caption).padding(4)
+                LaunchAtLogin()
             }
-            GroupBox {
-                VStack(alignment: .leading, spacing: 6) {
-                    info("circle.circle", "Outer ring: 5-hour session limit. Inner ring: weekly limit.")
-                    info("paintpalette", "Green under 70%, orange under 90%, red from 90%.")
-                    info("key", "Uses the Claude Code login in your Keychain. Data comes only from Anthropic's API.")
-                }
-                .padding(4)
+            .font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
+            VStack(alignment: .leading, spacing: 6) {
+                info("circle.circle", "Outer ring: 5-hour session limit. Inner ring: weekly limit.")
+                info("paintpalette", "Green under 70%, orange under 90%, red from 90%.")
+                info("key", "Uses the Claude Code login in your Keychain. Data comes only from Anthropic's API.")
             }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
             HStack {
                 Text("v\(version)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
