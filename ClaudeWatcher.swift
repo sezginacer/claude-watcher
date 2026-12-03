@@ -26,6 +26,13 @@ final class Usage: ObservableObject {
     init() {
         Task { await refresh() }
         schedule()
+        // Timers don't fire during sleep; refresh once on wake (after a moment for Wi-Fi to reconnect).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                await self.refresh()
+            }
+        }
     }
 
     private func schedule() {
@@ -358,6 +365,47 @@ struct Panel: View {
     @State private var showSettings = false
 }
 
+// GitHub mark (Simple Icons, CC0), 24×24 SVG path. SF Symbols has no GitHub logo.
+struct GitHubMark: Shape {
+    static let d = "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+
+    // Minimal SVG path parser: only M/m, C/c and Z (all this path uses), with implicit repeats.
+    func path(in rect: CGRect) -> Path {
+        var p = Path(), cur = CGPoint.zero, cmd: Character = "M", nums: [CGFloat] = []
+        let s = rect.width / 24
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
+        func flush() {
+            let rel = cmd.isLowercase
+            switch cmd.uppercased() {
+            case "M":
+                guard nums.count >= 2 else { break }
+                cur = rel ? CGPoint(x: cur.x + nums[0], y: cur.y + nums[1]) : CGPoint(x: nums[0], y: nums[1])
+                p.move(to: pt(cur.x, cur.y))
+            case "C":
+                var i = 0
+                while i + 5 < nums.count {
+                    let o = rel ? cur : .zero
+                    let c1 = CGPoint(x: o.x + nums[i], y: o.y + nums[i+1]), c2 = CGPoint(x: o.x + nums[i+2], y: o.y + nums[i+3])
+                    cur = CGPoint(x: o.x + nums[i+4], y: o.y + nums[i+5])
+                    p.addCurve(to: pt(cur.x, cur.y), control1: pt(c1.x, c1.y), control2: pt(c2.x, c2.y))
+                    i += 6
+                }
+            case "Z": p.closeSubpath()
+            default: break
+            }
+            nums = []
+        }
+        let re = try! NSRegularExpression(pattern: "[MmCcZz]|-?(?:\\d*\\.\\d+|\\d+)")
+        let ns = Self.d as NSString
+        for m in re.matches(in: Self.d, range: NSRange(location: 0, length: ns.length)) {
+            let tok = ns.substring(with: m.range)
+            if let c = tok.first, c.isLetter { flush(); cmd = c } else { nums.append(CGFloat(Double(tok)!)) }
+        }
+        flush()
+        return p
+    }
+}
+
 // Shown in place of the panel (a separate window is awkward for a Dock-less menu bar app).
 struct SettingsView: View {
     @ObservedObject var usage: Usage
@@ -395,7 +443,7 @@ struct SettingsView: View {
                 Text("v\(version)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Link(destination: URL(string: "https://github.com/sezginacer/claude-watcher")!) {
-                    Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right").labelStyle(.iconOnly)
+                    GitHubMark().frame(width: 15, height: 15).accessibilityLabel("GitHub")
                 }
                 .foregroundStyle(.secondary).help("GitHub")
             }

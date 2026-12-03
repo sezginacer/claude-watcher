@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP="dist/Claude Watcher.app"
-VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)
+# Version comes from $VERSION (CI sets it from the tag), else the latest git tag, so local builds match releases.
+VERSION="${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
+VERSION="${VERSION:-0.0.0}"
 rm -rf build dist
 mkdir -p build "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -24,6 +26,7 @@ done
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 cp Info.plist "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 # Ad-hoc signature: runs locally; not notarized (needs a paid Apple Developer ID).
 codesign --force --deep --sign - "$APP"
 
