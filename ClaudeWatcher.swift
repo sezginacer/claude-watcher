@@ -33,6 +33,7 @@ final class Usage: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(interval * 60), repeats: true) { _ in
             Task { @MainActor in await self.refresh() }
         }
+        timer?.tolerance = 30  // lets macOS batch the wakeup with others to save energy
     }
 
     func percent(_ id: String) -> Double? { limits.first(where: { $0.id == id })?.percent }
