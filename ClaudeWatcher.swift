@@ -17,6 +17,8 @@ final class Usage: ObservableObject {
     @Published var inactive: [String] = []   // limits the API returns as null
     @Published var error: String?
     @Published var updated: Date?
+    @Published var loading = false
+    @Published var rateLimitedUntil: Date?   // set on HTTP 429; no requests until then
     private var timer: Timer?
     // Minutes between refreshes, remembered across launches.
     @Published var interval: Int = UserDefaults.standard.object(forKey: "interval") as? Int ?? 3 {
@@ -97,27 +99,59 @@ final class Usage: ObservableObject {
         return access
     }
 
-    private func fetch(_ token: String) async throws -> (Data, Int) {
+    private func fetch(_ token: String) async throws -> (Data, HTTPURLResponse?) {
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         let (data, resp) = try await URLSession.shared.data(for: req)
-        return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+        return (data, resp as? HTTPURLResponse)
+    }
+
+    var rateLimited: Bool { (rateLimitedUntil ?? .distantPast) > Date() }
+    var showsData: Bool { !limits.isEmpty && !rateLimited }
+
+    // Retry-After in seconds if the server sends it, else wait 2 minutes.
+    static func retryDelay(_ header: String?) -> TimeInterval {
+        guard let s = header.flatMap(Double.init), s > 0 else { return 120 }
+        return min(s, 3600)
     }
 
     func refresh() async {
+        guard !loading, !rateLimited else { return }
+        loading = true
+        let started = Date()
+        defer {
+            // Keep the spinner visible briefly even when the request is instant.
+            let left = 0.6 - Date().timeIntervalSince(started)
+            if left > 0 {
+                Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(left * 1e9)); self.loading = false }
+            } else { loading = false }
+        }
         guard let oauth = creds()?["claudeAiOauth"] as? [String: Any], var token = oauth["accessToken"] as? String
         else { error = "Claude Code login not found in Keychain"; return }
         let expiresAt = ((oauth["expiresAt"] as? NSNumber)?.doubleValue ?? .infinity) / 1000
         do {
             if expiresAt < Date().timeIntervalSince1970 + 60, let t = await refreshToken() { token = t }
-            var (data, code) = try await fetch(token)
-            if code == 401, let t = await refreshToken() { (data, code) = try await fetch(t) }
+            var (data, resp) = try await fetch(token)
+            if resp?.statusCode == 401, let t = await refreshToken() { (data, resp) = try await fetch(t) }
+            let code = resp?.statusCode ?? 0
+            if code == 429 {
+                let delay = Self.retryDelay(resp?.value(forHTTPHeaderField: "Retry-After"))
+                rateLimitedUntil = Date().addingTimeInterval(delay)
+                Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64((delay + 1) * 1e9)); await self.refresh() }
+                // Keep the cards so the empty bars still show; the view blanks the numbers while rate limited.
+                if limits.isEmpty {
+                    limits = ["five_hour", "seven_day"].map { Limit(id: $0, title: Self.title($0), percent: 0, resetsAt: nil, details: []) }
+                }
+                error = nil
+                return
+            }
             guard code == 200 else {
                 error = code == 401 ? "Login expired, run `claude /login` in Terminal" : "HTTP \(code)"
                 return
             }
             (limits, inactive) = Self.parse(data)
+            rateLimitedUntil = nil
             error = limits.isEmpty ? "No limit data in response" : nil
             updated = Date()
         } catch {
@@ -217,6 +251,7 @@ struct Ring: View {
             Circle().trim(from: 0, to: min(p, 100) / 100)
                 .stroke(levelColor(p), style: StrokeStyle(lineWidth: w, lineCap: .round))
                 .rotationEffect(.degrees(-90))
+                .opacity(p > 0 ? 1 : 0)  // a round cap would still draw a dot at 0%
         }
     }
     var body: some View {
@@ -255,18 +290,21 @@ struct Bar: View {
 
 struct Card: View {
     let l: Limit
+    var empty = false  // rate limited: show the card with an empty bar and no numbers
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(l.title).font(.subheadline.weight(.medium))
                 Spacer()
-                if let p = l.percent {
+                if empty {
+                    Text("–").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                } else if let p = l.percent {
                     Text("\(Int(p.rounded()))%").font(.subheadline.monospacedDigit().weight(.semibold))
                         .foregroundStyle(levelColor(p))
                 }
             }
-            if let p = l.percent { Bar(percent: p) }
-            if l.resetsAt != nil { Text(resetText(l.resetsAt)).font(.caption2).foregroundStyle(.secondary) }
+            if let p = l.percent { Bar(percent: empty ? 0 : p) }
+            if l.resetsAt != nil, !empty { Text(resetText(l.resetsAt)).font(.caption2).foregroundStyle(.secondary) }
             ForEach(l.details, id: \.0) { k, v in
                 HStack { Text(k); Spacer(); Text(v).monospacedDigit() }
                     .font(.caption2).foregroundStyle(.secondary)
@@ -390,10 +428,10 @@ struct Panel: View {
     var main: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                Ring(outer: usage.session, inner: usage.weekly)
+                Ring(outer: usage.showsData ? usage.session : 0, inner: usage.showsData ? usage.weekly : 0)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Claude Limits").font(.headline)
-                    Text("Session \(Int(usage.session.rounded()))% · Week \(Int(usage.weekly.rounded()))%")
+                    Text(!usage.showsData ? "Session – · Week –" : "Session \(Int(usage.session.rounded()))% · Week \(Int(usage.weekly.rounded()))%")
                         .font(.caption.monospacedDigit())
                     if let u = usage.updated {
                         Text("Updated \(u.formatted(date: .omitted, time: .shortened))")
@@ -402,19 +440,35 @@ struct Panel: View {
                 }
                 Spacer()
             }
+            if let until = usage.rateLimitedUntil, usage.rateLimited {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Too many requests").font(.caption.weight(.semibold))
+                        Text("Anthropic is rate limiting usage checks. Please wait, it retries \(until.formatted(.relative(presentation: .named))).")
+                            .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } icon: { Image(systemName: "hourglass").foregroundStyle(.secondary) }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10).cardBackground()
+            }
             if let e = usage.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
             }
-            ForEach(usage.limits) { Card(l: $0) }
+            ForEach(usage.limits) { Card(l: $0, empty: usage.rateLimited) }
             if !usage.inactive.isEmpty {
                 Text("Not active: " + usage.inactive.joined(separator: ", "))
                     .font(.caption2).foregroundStyle(.tertiary)
             }
             Divider()
             HStack {
-                Button { Task { await usage.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .help("Refresh")
+                Button { Task { await usage.refresh() } } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(usage.loading ? 360 : 0))
+                        .animation(usage.loading ? .linear(duration: 0.8).repeatForever(autoreverses: false) : nil, value: usage.loading)
+                        .accessibilityLabel("Refresh")
+                }
+                .disabled(usage.loading || usage.rateLimited)
+                .help(usage.rateLimited ? "Rate limited, please wait" : "Refresh")
                 Spacer()
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     .help("Settings")
@@ -528,9 +582,9 @@ struct ClaudeWatcherApp: App {
             Panel(usage: usage)
         } label: {
             HStack(spacing: 4) {
-                Image(nsImage: ringIcon(outer: usage.session, inner: usage.weekly,
-                                        alert: usage.error != nil || usage.peak >= 90))
-                Text(usage.limits.isEmpty ? "–" : "\(Int(usage.session.rounded()))% · \(Int(usage.weekly.rounded()))%")
+                Image(nsImage: ringIcon(outer: usage.showsData ? usage.session : 0, inner: usage.showsData ? usage.weekly : 0,
+                                        alert: usage.error != nil || usage.rateLimited || usage.peak >= 90))
+                Text(!usage.showsData ? "–" : "\(Int(usage.session.rounded()))% · \(Int(usage.weekly.rounded()))%")
                     .monospacedDigit()
             }
         }
