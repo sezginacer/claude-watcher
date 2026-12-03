@@ -56,6 +56,16 @@ For a quick dev run without bundling:
 swiftc -O -parse-as-library ClaudeWatcher.swift -o ClaudeWatcher && ./ClaudeWatcher
 ```
 
+## Releasing
+
+Push a version tag; [the Release workflow](.github/workflows/release.yml) does the rest:
+
+```bash
+git tag v1.3.0 && git push origin v1.3.0
+```
+
+It sets the app version from the tag, builds the universal app, publishes a GitHub release with the zip and updates the version and checksum in the [Homebrew cask](https://github.com/sezginacer/homebrew-tap). The cask update needs a `TAP_DEPLOY_KEY` secret: the private half of an SSH deploy key with write access to `homebrew-tap`.
+
 ## How it works
 
 1. Reads the OAuth credentials Claude Code stores in your login keychain (service `Claude Code-credentials`) via `/usr/bin/security`.
