@@ -21,6 +21,7 @@ final class Usage: ObservableObject {
     @Published var refreshCount = 0          // bumps once per refresh; drives one spin of the icon
     @Published var rateLimitedUntil: Date?   // set on HTTP 429; no requests until then
     private var timer: Timer?
+    private var screensAsleep = false        // no requests while the display is off (lid closed, dimmed, DarkWake)
     // Minutes between refreshes, remembered across launches.
     @Published var interval: Int = UserDefaults.standard.object(forKey: "interval") as? Int ?? 3 {
         didSet { UserDefaults.standard.set(interval, forKey: "interval"); schedule() }
@@ -32,10 +33,17 @@ final class Usage: ObservableObject {
     init() {
         Task { await refresh() }
         schedule()
-        // Timers don't fire during sleep; refresh once on wake (after a moment for Wi-Fi to reconnect).
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+        // The Mac keeps waking in the background while "asleep" (Power Nap / DarkWake) and timers fire then.
+        // Tie requests to the display instead: pause when it goes off, refresh once when it comes back
+        // (after a moment for Wi-Fi to reconnect).
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in self.screensAsleep = true }
+        }
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                self.screensAsleep = false
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 await self.refresh()
             }
         }
@@ -121,7 +129,7 @@ final class Usage: ObservableObject {
     }
 
     func refresh() async {
-        guard !loading, !rateLimited else { return }
+        guard !loading, !rateLimited, !screensAsleep else { return }
         loading = true
         refreshCount += 1
         let started = Date()

@@ -21,7 +21,7 @@ Claude Watcher lives in the menu bar and shows how much of your **5-hour session
 - **Rate limits and errors:** a tinted notice explains what happened; on HTTP 429 the bars go empty and the app waits before retrying on its own.
 - **Icon-only controls:** refresh, settings and quit at the bottom of the panel; hover for a tooltip.
 - **Settings** (gear icon): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3), menu bar style, launch at login, the app version and a GitHub link. Choices are remembered. Panel and settings share one size, and closing the panel always brings you back to the main view.
-- **Light on battery:** about 0% CPU between refreshes. Nothing runs while the Mac sleeps; it refreshes once a few seconds after waking.
+- **Light on battery:** about 0% CPU between refreshes. No requests while the display is off (lid closed, screen dimmed, or the Mac's background wakes during sleep); it refreshes once when the display comes back.
 - **No Dock icon, no window.** Single Swift file, no dependencies.
 
 > Unofficial. Not affiliated with or endorsed by Anthropic. It uses the same undocumented endpoint Claude Code uses, which may change without notice.
