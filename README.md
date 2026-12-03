@@ -10,8 +10,7 @@ Claude Watcher lives in the menu bar and shows how much of your **5-hour session
 
 - **Menu bar:** two concentric rings (outer = session, inner = weekly) plus `42% · 18%`. A dot appears in the middle when a limit passes 90% or something is wrong.
 - **Panel:** click the icon for colored rings, a progress bar per limit, and the time each one resets ("Resets in 2h 14m · Fri 14:00").
-- **Refresh interval:** pick 1, 3, 5, 10, 15 or 30 minutes in the panel (default 3). The choice is remembered.
-- **Launch at login:** one toggle in the panel.
+- **Settings** (gear button in the panel): refresh interval (1, 3, 5, 10, 15 or 30 minutes, default 3, remembered), launch at login, a short legend and the app version.
 - **No Dock icon, no window.** Single Swift file, no dependencies.
 
 > Unofficial. Not affiliated with or endorsed by Anthropic. It uses the same undocumented endpoint Claude Code uses, which may change without notice.
@@ -23,13 +22,23 @@ Claude Watcher lives in the menu bar and shows how much of your **5-hour session
 
 ## Install
 
+### Homebrew (recommended)
+
+```bash
+brew install --cask sezginacer/tap/claude-watcher
+```
+
+Upgrade with `brew upgrade --cask claude-watcher`. The cask clears the download quarantine flag, so the app opens without the Gatekeeper prompt.
+
+### Manual
+
 1. Download `ClaudeWatcher-x.y.z.zip` from the [Releases](../../releases) page and unzip it.
 2. Move **Claude Watcher.app** to `/Applications`.
 3. The app is not notarized, so the first launch needs one extra step: right-click the app → **Open** → **Open**.
    If macOS still blocks it: `xattr -dr com.apple.quarantine "/Applications/Claude Watcher.app"`
 4. When macOS asks whether `security` may access the *Claude Code-credentials* keychain item, click **Always Allow**.
 
-To start it at login, tick **Launch at login** in the panel (it shows up in System Settings → General → Login Items). This only works for the `.app`, not the bare dev binary.
+To start it at login, open **Settings** in the panel and tick **Launch at login** (it shows up in System Settings → General → Login Items). This only works for the `.app`, not the bare dev binary.
 
 ## Build from source
 

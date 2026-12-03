@@ -269,6 +269,14 @@ struct LaunchAtLogin: View {
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
+        if showSettings {
+            SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
+        } else {
+            main
+        }
+    }
+
+    var main: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 Ring(outer: usage.session, inner: usage.weekly)
@@ -293,20 +301,65 @@ struct Panel: View {
                     .font(.caption2).foregroundStyle(.tertiary)
             }
             Divider()
-            Picker("Refresh every", selection: $usage.interval) {
-                ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
-            }
-            .font(.caption)
-            LaunchAtLogin()
             HStack {
                 Button { Task { await usage.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 Spacer()
+                Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.borderless).font(.caption)
         }
         .padding(16)
         .frame(width: 300)
+    }
+    @State private var showSettings = false
+}
+
+// Shown in place of the panel (a separate window is awkward for a Dock-less menu bar app).
+struct SettingsView: View {
+    @ObservedObject var usage: Usage
+    let close: () -> Void
+    var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button(action: close) { Label("Back", systemImage: "chevron.left") }.buttonStyle(.borderless)
+                Spacer()
+                Text("Settings").font(.headline)
+                Spacer()
+                Color.clear.frame(width: 44, height: 1)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker("Refresh every", selection: $usage.interval) {
+                        ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
+                    }
+                    LaunchAtLogin()
+                }
+                .font(.caption).padding(4)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    info("circle.circle", "Outer ring: 5-hour session limit. Inner ring: weekly limit.")
+                    info("paintpalette", "Green under 70%, orange under 90%, red from 90%.")
+                    info("key", "Uses the Claude Code login in your Keychain. Data comes only from Anthropic's API.")
+                    info("exclamationmark.bubble", "Unofficial app, not affiliated with Anthropic.")
+                }
+                .padding(4)
+            }
+            HStack {
+                Text("Claude Watcher \(version)").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Link("GitHub", destination: URL(string: "https://github.com/sezginacer/claude-watcher")!).font(.caption)
+            }
+        }
+        .padding(16)
+    }
+
+    func info(_ icon: String, _ text: String) -> some View {
+        Label { Text(text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
+            .font(.caption2)
     }
 }
 
