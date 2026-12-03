@@ -25,10 +25,10 @@ Claude Watcher lives in the menu bar and shows how much of your **5-hour session
 ### Homebrew (recommended)
 
 ```bash
-brew install --cask sezginacer/tap/claude-watcher
+brew install sezginacer/tap/claude-watcher
 ```
 
-Upgrade with `brew upgrade --cask claude-watcher`. The cask clears the download quarantine flag, so the app opens without the Gatekeeper prompt.
+Upgrade with `brew upgrade claude-watcher`. The cask clears the download quarantine flag, so the app opens without the Gatekeeper prompt.
 
 ### Manual
 
