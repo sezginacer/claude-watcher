@@ -302,7 +302,14 @@ struct Panel: View {
         }
         .background(RoundedWindow(radius: 18))
         // Panel closes when it loses focus; next open should start on the main view, not Settings.
+        // MenuBarExtra hides the panel without a reliable onDisappear; any of these means it closed.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            showSettings = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
+            if let w = n.object as? NSWindow, !w.occlusionState.contains(.visible) { showSettings = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             showSettings = false
         }
     }
@@ -360,11 +367,12 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button(action: close) { Label("Back", systemImage: "chevron.left") }.buttonStyle(.borderless)
+                Button(action: close) { Label("Back", systemImage: "chevron.left") }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary).help("Back")
                 Spacer()
                 Text("Settings").font(.headline)
                 Spacer()
-                Color.clear.frame(width: 44, height: 1)
+                Color.clear.frame(width: 12, height: 1)
             }
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
@@ -386,7 +394,10 @@ struct SettingsView: View {
             HStack {
                 Text("v\(version)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Link("GitHub", destination: URL(string: "https://github.com/sezginacer/claude-watcher")!).font(.caption)
+                Link(destination: URL(string: "https://github.com/sezginacer/claude-watcher")!) {
+                    Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right").labelStyle(.iconOnly)
+                }
+                .foregroundStyle(.secondary).help("GitHub")
             }
         }
         .padding(16)
