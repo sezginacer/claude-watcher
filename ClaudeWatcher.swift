@@ -1,6 +1,7 @@
 // Claude limit watcher: menu bar only. Build: swiftc -O -parse-as-library ClaudeWatcher.swift -o ClaudeWatcher
 import SwiftUI
 import AppKit
+import ServiceManagement
 
 struct Limit: Identifiable {
     let id: String
@@ -236,6 +237,35 @@ struct Card: View {
     }
 }
 
+// macOS owns this setting (System Settings → Login Items), so the toggle reads it back instead of storing a copy.
+struct LaunchAtLogin: View {
+    @State private var on = SMAppService.mainApp.status == .enabled
+    @State private var error: String?
+    private let bundled = Bundle.main.bundleIdentifier != nil  // bare dev binary can't register
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Toggle("Launch at login", isOn: Binding(get: { on }, set: { want in
+                do {
+                    try want ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+                    error = nil
+                } catch {
+                    self.error = error.localizedDescription
+                }
+                on = SMAppService.mainApp.status == .enabled
+            }))
+            .disabled(!bundled)
+            if !bundled {
+                Text("Only works when run as Claude Watcher.app").font(.caption2).foregroundStyle(.secondary)
+            } else if let error {
+                Text(error).font(.caption2).foregroundStyle(.orange)
+            }
+        }
+        .font(.caption)
+        .onAppear { on = SMAppService.mainApp.status == .enabled }
+    }
+}
+
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
@@ -267,6 +297,7 @@ struct Panel: View {
                 ForEach([1, 3, 5, 10, 15, 30], id: \.self) { Text("\($0) min").tag($0) }
             }
             .font(.caption)
+            LaunchAtLogin()
             HStack {
                 Button { Task { await usage.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 Spacer()
