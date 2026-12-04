@@ -25,8 +25,8 @@ extension View {
     func popover(height: CGFloat? = nil) -> some View {
         frame(width: 300, height: height)
             .background(Color(white: 0.16))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.12)))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12)))
     }
 }
 

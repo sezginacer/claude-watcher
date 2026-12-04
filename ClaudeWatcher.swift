@@ -506,7 +506,7 @@ struct Panel: View {
         .fixedSize(horizontal: false, vertical: true)  // natural height, so it can shrink again
         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
         .onPreferenceChange(ContentHeight.self) { RoundingView.fit(height: $0) }
-        .background(RoundedWindow(radius: 18))
+        .background(RoundedWindow(radius: 12))  // matches native macOS menus
         // Next open should start on the main view. Only react to the panel window itself actually going
         // away: a picker menu or the login-item prompt also steal focus but leave the panel on screen.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
