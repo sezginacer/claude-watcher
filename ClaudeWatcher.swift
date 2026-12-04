@@ -201,7 +201,10 @@ final class Usage: ObservableObject {
         for (key, value) in obj {
             if value is NSNull { inactive.append(key); continue }
             guard let v = value as? [String: Any] else { general.append((title(key), show(value))); continue }
+            // The API's reset time jitters by a fraction of a second between calls; round to the minute so the
+            // shown time doesn't flip between e.g. 12:42 and 12:43 on every refresh.
             let r = (v["resets_at"] as? String).flatMap { iso.date(from: $0) ?? isoPlain.date(from: $0) }
+                .map { Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded() * 60) }
             let details = v.filter { !["utilization", "utilization_precise", "resets_at"].contains($0.key) && !($0.value is NSNull) }
                 .map { (title($0.key), show($0.value)) }.sorted { $0.0 < $1.0 }
             limits.append(Limit(id: key, title: title(key), percent: (v["utilization"] as? NSNumber)?.doubleValue,
