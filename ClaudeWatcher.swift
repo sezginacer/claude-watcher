@@ -345,6 +345,9 @@ struct IconButtonStyle: ButtonStyle {
 }
 
 // One limit: title, percent, thin bar, reset time. No card around it (design C).
+// Shown when a limit has no reset time, i.e. no active window yet (e.g. no session in the last 5 hours).
+let noWindowText = "Not started"
+
 struct LimitRow: View {
     let l: Limit
     var empty = false   // no data yet (e.g. 429 right at launch): empty bar, no numbers
@@ -364,8 +367,12 @@ struct LimitRow: View {
                 }
             }
             if let p = l.percent { Bar(percent: empty ? 0 : p, dimmed: dimmed) }
-            Text(empty ? "Waiting for data" : resetText(l.resetsAt))
-                .font(.system(size: 11)).foregroundStyle(subtleText)
+            // Re-render every minute: the reset time itself rarely changes, so SwiftUI would otherwise keep a
+            // stale "Resets in 3d 1h" until the data does.
+            TimelineView(.periodic(from: .now, by: 60)) { _ in
+                Text(empty ? "Waiting for data" : l.resetsAt == nil ? noWindowText : resetText(l.resetsAt))
+                    .font(.system(size: 11)).foregroundStyle(subtleText)
+            }
         }
     }
 }
