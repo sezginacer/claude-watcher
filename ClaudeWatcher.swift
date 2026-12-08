@@ -295,12 +295,6 @@ let subtleText = Color.primary.opacity(0.72)
 // Empty part of rings and bars: crisper than .quaternary, shared so both match.
 let trackColor = Color.primary.opacity(0.2)
 
-extension View {
-    func page(visible: Bool) -> some View {
-        frame(maxHeight: .infinity, alignment: .top)
-            .opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
-    }
-}
 
 // Drawn by hand: the system ProgressView shades the tint, so it looked darker than the rings.
 struct Bar: View {
@@ -507,11 +501,13 @@ struct ContentHeight: PreferenceKey {
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
-        // Both pages are always laid out, one hidden, so the window keeps the larger size and
-        // doesn't jump when switching between them.
-        ZStack(alignment: .top) {
-            main.page(visible: !showSettings)
-            SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300).page(visible: showSettings)
+        // Each page keeps its own height; the window follows (top edge pinned under the menu bar).
+        Group {
+            if showSettings {
+                SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
+            } else {
+                main
+            }
         }
         .fixedSize(horizontal: false, vertical: true)  // natural height, so it can shrink again
         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -559,7 +555,6 @@ struct Panel: View {
                 // updated is only set by a successful fetch, so placeholder rows show as empty.
                 LimitRow(l: l, empty: usage.updated == nil, dimmed: usage.rateLimited)
             }
-            Spacer(minLength: 0)
             Divider()
             HStack {
                 Button { Task { await usage.refresh() } } label: {
@@ -722,7 +717,6 @@ struct SettingsView: View {
             Divider()
             LaunchAtLogin()
             Divider()
-            Spacer(minLength: 0)
             HStack {
                 Text("v\(version)").font(.system(size: 11)).foregroundStyle(subtleText)
                 Spacer()
