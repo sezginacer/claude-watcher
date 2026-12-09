@@ -43,8 +43,10 @@ extension View {
         ]
         u.updated = Date()
 
+        // Settings takes the panel's height in the app, so render it the same way.
+        let height = NSHostingView(rootView: Panel(usage: u)).fittingSize.height
         snap(Panel(usage: u).popover(), out + "/panel.png")
-        snap(SettingsView(usage: u, close: {}).popover(), out + "/settings.png")
+        snap(SettingsView(usage: u, close: {}).popover(height: height), out + "/settings.png")
 
         let item = MenuLabel(usage: u)
         .foregroundStyle(.white)

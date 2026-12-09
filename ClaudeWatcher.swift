@@ -501,13 +501,14 @@ struct ContentHeight: PreferenceKey {
 struct Panel: View {
     @ObservedObject var usage: Usage
     var body: some View {
-        // Each page keeps its own height; the window follows (top edge pinned under the menu bar).
-        Group {
-            if showSettings {
-                SettingsView(usage: usage, close: { showSettings = false }).frame(width: 300)
-            } else {
-                main
-            }
+        // Both pages are laid out so the window keeps one height and doesn't move when switching.
+        // Settings is shorter by design and spreads the extra height across its rows (no single gap).
+        ZStack(alignment: .top) {
+            main
+                .opacity(showSettings ? 0 : 1).allowsHitTesting(!showSettings).accessibilityHidden(showSettings)
+            SettingsView(usage: usage, close: { showSettings = false })
+                .frame(width: 300).frame(maxHeight: .infinity)
+                .opacity(showSettings ? 1 : 0).allowsHitTesting(showSettings).accessibilityHidden(!showSettings)
         }
         .fixedSize(horizontal: false, vertical: true)  // natural height, so it can shrink again
         .background(GeometryReader { g in Color.clear.preference(key: ContentHeight.self, value: g.size.height) })
@@ -580,8 +581,6 @@ struct Panel: View {
                 Spacer()
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     .help("Settings")
-                Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
-                    .help("Quit")
             }
             .buttonStyle(IconButtonStyle())
             .padding(.horizontal, -5)  // edge glyphs line up with the cards, not their hit boxes
@@ -681,6 +680,21 @@ struct MenuLabel: View {
     }
 }
 
+// The GitHub mark as a template image: drawn as a SwiftUI Shape it skipped the vibrant rendering the
+// panel's blur applies to symbol images and looked faint next to them.
+let githubIcon: NSImage = {
+    let size = NSSize(width: 17, height: 17)
+    let img = NSImage(size: size, flipped: true) { rect in  // flipped: the SVG path is y-down
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        ctx.addPath(GitHubMark().path(in: rect).cgPath)
+        ctx.setFillColor(NSColor.black.cgColor)
+        ctx.fillPath()
+        return true
+    }
+    img.isTemplate = true
+    return img
+}()
+
 // Shown in place of the panel (a separate window is awkward for a Dock-less menu bar app).
 struct SettingsView: View {
     @ObservedObject var usage: Usage
@@ -688,7 +702,7 @@ struct SettingsView: View {
     var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button(action: close) { Label("Back", systemImage: "chevron.left") }
                     .buttonStyle(IconButtonStyle()).help("Back").padding(.leading, -5)
@@ -697,6 +711,8 @@ struct SettingsView: View {
                 Spacer()
                 Color.clear.frame(width: 21, height: 1)  // balances the back button so the title is centered
             }
+            .padding(.bottom, 4)
+            // Rows stretch evenly to fill the panel's height.
             HStack {
                 Text("Refresh every").font(.system(size: 12, weight: .medium))
                 Spacer()
@@ -705,6 +721,7 @@ struct SettingsView: View {
                 }
                 .labelsHidden().fixedSize()
             }
+            .frame(maxHeight: .infinity)
             Divider()
             HStack {
                 Text("Menu bar").font(.system(size: 12, weight: .medium))
@@ -714,17 +731,24 @@ struct SettingsView: View {
                 }
                 .labelsHidden().fixedSize()  // same pop-up style as "Refresh every"
             }
+            .frame(maxHeight: .infinity)
             Divider()
             LaunchAtLogin()
+                .frame(maxHeight: .infinity)
             Divider()
-            HStack {
+            HStack(spacing: 2) {
+                Button { NSWorkspace.shared.open(URL(string: "https://github.com/sezginacer/claude-watcher")!) } label: {
+                    Image(nsImage: githubIcon).accessibilityLabel("GitHub")
+                }
+                .help("GitHub")
                 Text("v\(version)").font(.system(size: 11)).foregroundStyle(subtleText)
                 Spacer()
-                Button { NSWorkspace.shared.open(URL(string: "https://github.com/sezginacer/claude-watcher")!) } label: {
-                    GitHubMark().frame(width: 16, height: 16).accessibilityLabel("GitHub")
-                }
-                .buttonStyle(IconButtonStyle()).help("GitHub").padding(.trailing, -5)
+                Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
+                    .help("Quit")
             }
+            .buttonStyle(IconButtonStyle())
+            .padding(.horizontal, -5)  // edge glyphs line up with the rows above
+            .padding(.top, 8)
         }
         .padding(16)
     }
