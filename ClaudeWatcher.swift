@@ -737,17 +737,20 @@ struct SettingsView: View {
                 .frame(maxHeight: .infinity)
             Divider()
             HStack(spacing: 2) {
-                Button { NSWorkspace.shared.open(URL(string: "https://github.com/sezginacer/claude-watcher")!) } label: {
+                Text("v\(version)").font(.system(size: 11)).foregroundStyle(subtleText)
+                Spacer()
+                Button {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/sezginacer/claude-watcher")!)
+                    RoundingView.panelWindow?.close()  // like a menu: picking an item dismisses it
+                } label: {
                     Image(nsImage: githubIcon).accessibilityLabel("GitHub")
                 }
                 .help("GitHub")
-                Text("v\(version)").font(.system(size: 11)).foregroundStyle(subtleText)
-                Spacer()
                 Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
                     .help("Quit")
             }
             .buttonStyle(IconButtonStyle())
-            .padding(.horizontal, -5)  // edge glyphs line up with the rows above
+            .padding(.trailing, -5)  // edge glyph lines up with the rows above
             .padding(.top, 8)
         }
         .padding(16)
